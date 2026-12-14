@@ -2438,7 +2438,7 @@ void ApplyHeadsetSetting(const std::wstring& key, const hsc::Info& info, int slo
 void OnHeadsetSettingResult(hsc::ApplyResult* r) {
     TraceLine(L"headsetcontrol: " + r->command + L"  -> " + (r->ok ? L"ok" : L"failed") + (r->output.empty() ? L"" : L": " + r->output));
     auto it = g_entries.find(r->key);
-    std::wstring name = it != g_entries.end() ? DisplayName(it->second) : L"Headset";
+    std::wstring name = it != g_entries.end() ? DisplayName(it->second) : T(L"Headset");
     std::wstring setting;
     for (const auto& i : headset_settings::Settings())
         if (r->pref == i.pref) setting = HeadsetSettingName(i.setting);
@@ -3940,6 +3940,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdLine, int) {
     if (cmdLine && wcsstr(cmdLine, L"--events")) return EventsToConsole(cmdLine);
     if (cmdLine && wcsstr(cmdLine, L"--json")) return ListJson();
     if (cmdLine && wcsstr(cmdLine, L"--help")) {
+        i18n::Init();
+        if (std::wstring(T(L"Language")) == L"语言") {
+            MessageBoxW(nullptr, L"BatteryHub 命令行选项\n\n"
+                L"--list  列出设备及电量\n--json  以 JSON 格式输出设备及电量\n--text  输出任务栏文字\n"
+                L"--dump  列出全部 HID 接口及设备\n--events  监听无线接收器事件（60 秒）\n"
+                L"--report  打开设备支持申请窗口\n--report-bug  打开问题反馈窗口\n"
+                L"--demo  显示示例设备\n--trace  将轮询记录写入 %TEMP%\\wirelessbattery-trace.log\n"
+                L"--quit  退出正在运行的程序", L"BatteryHub", MB_OK | MB_ICONINFORMATION);
+            return 0;
+        }
         MessageBoxW(nullptr,
                     L"BatteryHub options:\n\n"
                     L"--list   Print devices and battery levels\n"

@@ -493,7 +493,7 @@ inline std::vector<const KnownShortcut*> Lookup(const Combo& c) {
 // Search box: a combo ("ctrl+alt+m") finds that exact shortcut, modifiers alone ("ctrl+alt") find every
 // shortcut using them, anything else matches words in the keys, the description or the app.
 // Rows of a "Digit" group are shown once.
-inline std::vector<const KnownShortcut*> Search(const std::wstring& query) {
+inline std::vector<const KnownShortcut*> Search(const std::wstring& query, std::wstring (*localize)(const std::wstring&) = nullptr) {
     std::vector<const KnownShortcut*> hits;
     std::wstring q = Lower(Trim(query));
     Combo c;
@@ -506,6 +506,7 @@ inline std::vector<const KnownShortcut*> Search(const std::wstring& query) {
         else if (isCombo) match = (k.combo.mods & c.mods) == c.mods;
         else match = Lower(k.keys).find(q) != std::wstring::npos || Lower(k.what).find(q) != std::wstring::npos ||
                      Lower(k.where).find(q) != std::wstring::npos;
+        if (!match && localize) match = Lower(localize(k.what)).find(q) != std::wstring::npos || Lower(localize(k.where)).find(q) != std::wstring::npos;
         if (!match) continue;
         bool group = k.keys.find(L"1-9, 0") != std::wstring::npos;
         if (group && !(isCombo && c.vk)) {

@@ -205,6 +205,10 @@ void Init() {
 std::vector<Language> Available() {
     std::vector<Language> out{ { L"en", L"English" } };
     for (const auto& [code, s] : g_sources) out.push_back({ s.code, s.name.empty() ? s.code : s.name });
+    for (auto& entry : out) {
+        auto it = g_phrases.find(L"lang." + entry.code);
+        if (it != g_phrases.end()) entry.name = it->second;
+    }
     std::sort(out.begin() + 1, out.end(), [](const Language& a, const Language& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
     return out;
 }

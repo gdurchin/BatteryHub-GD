@@ -212,7 +212,7 @@ std::vector<Candidate> BuildCandidates() {
         d.vid = u.vid;
         d.pid = u.pid;
         if (d.name.empty()) d.name = u.name;
-        d.hid.push_back(L"if" + std::to_wstring(u.iface) + L" (could not open)");
+        d.hid.push_back(L"if" + std::to_wstring(u.iface) + T(L"(could not open)"));
     }
     for (const auto& u : EnumUsb()) {
         Candidate& d = m[((DWORD)u.vid << 16) | u.pid];
@@ -225,7 +225,7 @@ std::vector<Candidate> BuildCandidates() {
     }
     std::vector<Candidate> out;
     for (auto& [k, d] : m) {
-        if (d.name.empty()) d.name = L"Unknown device";
+        if (d.name.empty()) d.name = T(L"Unknown device");
         out.push_back(d);
     }
     // Devices with a vendor-defined collection or audio first: that is where battery protocols live.
@@ -249,18 +249,18 @@ std::wstring WindowsBuild() {
 
 // The short technical summary that goes into the request's notes (the API allows 500 characters).
 std::wstring TechSummary(const Candidate* c) {
-    std::wstring s = std::wstring(L"[Sent from the BatteryHub app ") + appversion::wide + (appversion::official ? L"" : L" (dev build)") +
-                    L", Windows build " + WindowsBuild() + L"] ";
-    if (!c) return s + L"Device not in the app's list.";
+    std::wstring s = std::wstring(T(L"[Sent from the BatteryHub app")) + appversion::wide + (appversion::official ? L"" : T(L"(dev build)")) +
+                    std::wstring(T(L", Windows build")) + L" " + WindowsBuild() + L"] ";
+    if (!c) return s + T(L"Device not in the app's list.");
     wchar_t ids[16];
     swprintf(ids, 16, L"%04X:%04X", c->vid, c->pid);
-    s += L"IDs " + std::wstring(ids) + L".";
+    s += std::wstring(T(L"IDs")) + L" " + std::wstring(ids) + L".";
     if (!c->hid.empty()) {
         s += L" HID:";
         for (size_t i = 0; i < c->hid.size(); i++) s += (i ? L", " : L" ") + c->hid[i];
         s += L".";
     } else {
-        s += L" No HID interface.";
+        s += T(L"No HID interface.");
     }
     if (!c->usbInterfaces.empty()) {
         s += L" USB:";
@@ -492,7 +492,7 @@ std::wstring StripOwner(const std::wstring& name) {
 
 std::wstring BugDeviceLine(const DeviceStatus& d) {
     std::wstring s = StripOwner(d.name);
-    std::wstring tags = d.via;
+    std::wstring tags = T(d.via);
     if (d.vid) {
         wchar_t vid[16];
         swprintf(vid, 16, L"VID %04X", d.vid);
@@ -500,21 +500,21 @@ std::wstring BugDeviceLine(const DeviceStatus& d) {
     }
     if (!tags.empty()) s += L" [" + tags + L"]";
     if (d.percent >= 0) s += L" " + std::to_wstring(d.percent) + L"%";
-    else if (!d.levelText.empty()) s += L" " + d.levelText;
-    else s += L" no level";
-    if (d.charging) s += L" charging";
-    if (d.asleep) s += L" asleep";
-    if (!d.connected) s += L" off";
+    else if (!d.levelText.empty()) s += L" " + T(d.levelText);
+    else s += std::wstring(L" ") + T(L"no battery info");
+    if (d.charging) s += std::wstring(L" ") + T(L"charging");
+    if (d.asleep) s += std::wstring(L" ") + T(L"asleep");
+    if (!d.connected) s += std::wstring(L" ") + T(L"off / not connected");
     return s;
 }
 
 std::wstring BugDiagnostics() {
-    std::wstring s = std::wstring(L"[Sent from the BatteryHub app ") + appversion::wide + (appversion::official ? L"" : L" (dev build)") +
-                     L", Windows build " + WindowsBuild() + L"] Devices:";
-    if (g_bugDevices.empty()) s += L" none.";
+    std::wstring s = std::wstring(T(L"[Sent from the BatteryHub app")) + appversion::wide + (appversion::official ? L"" : T(L"(dev build)")) +
+                     std::wstring(T(L", Windows build")) + L" " + WindowsBuild() + T(L"] Devices:");
+    if (g_bugDevices.empty()) s += std::wstring(L" ") + T(L"none.");
     for (size_t i = 0; i < g_bugDevices.size(); i++) s += (i ? L"; " : L" ") + BugDeviceLine(g_bugDevices[i]);
     if (!g_bugUnsupported.empty()) {
-        s += L". Without battery info:";
+        s += T(L". Without battery info:");
         for (size_t i = 0; i < g_bugUnsupported.size(); i++) s += (i ? L"; " : L" ") + StripOwner(g_bugUnsupported[i]);
     }
     if (s.size() > 2000) s = s.substr(0, 1997) + L"...";

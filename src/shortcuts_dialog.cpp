@@ -112,15 +112,15 @@ std::wstring Judge(HWND h, const State& s, const Combo& c, int skip, Level& leve
     if (!KeyFree(h, c)) {
         level = Level::Bad;
         if (!hits.empty())
-            return TF(L"Already in use, probably by {app}: {what}", { { L"app", hits.front()->where }, { L"what", hits.front()->what } });
+            return TF(L"Already in use, probably by {app}: {what}", { { L"app", T(hits.front()->where) }, { L"what", T(hits.front()->what) } });
         return T(L"Windows or another running app already uses these keys.");
     }
     if (hits.empty()) { level = Level::Good; return T(L"Free: nothing known uses these keys."); }
     const auto* k = hits.front();
     level = Level::Warn;
     if (k->global)
-        return TF(L"{app} uses this when it runs: {what}", { { L"app", k->where }, { L"what", k->what } });
-    return TF(L"Inside {app}: {what}. BatteryHub would take these keys from it.", { { L"app", k->where }, { L"what", k->what } });
+        return TF(L"{app} uses this when it runs: {what}", { { L"app", T(k->where) }, { L"what", T(k->what) } });
+    return TF(L"Inside {app}: {what}. BatteryHub would take these keys from it.", { { L"app", T(k->where) }, { L"what", T(k->what) } });
 }
 
 void SetStatus(HWND h, State& s) {
@@ -134,7 +134,7 @@ void SetStatus(HWND h, State& s) {
 void FillCatalog(State& s) {
     wchar_t q[128] = {};
     GetWindowTextW(s.search, q, ARRAYSIZE(q));
-    auto hits = hotkeys::Search(q);
+    auto hits = hotkeys::Search(q, T);
     SendMessageW(s.catalog, WM_SETREDRAW, FALSE, 0);
     SendMessageW(s.catalog, LVM_DELETEALLITEMS, 0, 0);
     int row = 0;
@@ -144,7 +144,7 @@ void FillCatalog(State& s) {
         it.iItem = row;
         it.pszText = const_cast<wchar_t*>(k->keys.c_str());
         SendMessageW(s.catalog, LVM_INSERTITEMW, 0, (LPARAM)&it);
-        std::wstring what = k->what, where = k->where + (k->global ? L"" : std::wstring(L" (") + T(L"in the app") + L")");
+        std::wstring what = T(k->what), where = T(k->where) + (k->global ? L"" : std::wstring(L" (") + T(L"in the app") + L")");
         it.iSubItem = 1; it.pszText = const_cast<wchar_t*>(what.c_str());
         SendMessageW(s.catalog, LVM_SETITEMTEXTW, row, (LPARAM)&it);
         it.iSubItem = 2; it.pszText = const_cast<wchar_t*>(where.c_str());
