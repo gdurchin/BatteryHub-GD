@@ -10,14 +10,14 @@
 
 [Setup]
 AppId={{7E0B5C2A-3F4D-4C8E-9B61-2D5A8F1C4E93}
-AppName=BatteryHub
+AppName=BatteryHub GD
 AppVersion={#AppVersion}
-AppVerName=BatteryHub {#AppVersion}
+AppVerName=BatteryHub GD {#AppVersion}
 AppPublisher=BatteryHub contributors
 AppCopyright=Copyright (C) 2026 BatteryHub contributors
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription=BatteryHub Setup
-VersionInfoProductName=BatteryHub
+VersionInfoProductName=BatteryHub GD
 VersionInfoProductVersion={#AppVersion}
 DefaultDirName={autopf}\BatteryHub
 DisableProgramGroupPage=yes
@@ -31,7 +31,7 @@ OutputDir={#Root}\dist
 OutputBaseFilename=BatteryHub-Setup-{#AppVersion}
 SetupIconFile={#Root}\res\app.ico
 UninstallDisplayIcon={app}\BatteryHub.exe
-UninstallDisplayName=BatteryHub
+UninstallDisplayName=BatteryHub GD
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern

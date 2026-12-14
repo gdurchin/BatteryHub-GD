@@ -198,7 +198,7 @@ void Init() {
     LoadFolder(UserFolder());
     wchar_t buf[64] = {};
     DWORD size = sizeof(buf) - sizeof(wchar_t);
-    g_choice = RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Language", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS ? buf : L"";
+    g_choice = RegGetValueW(HKEY_CURRENT_USER, kSettingsKey, L"Language", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS ? buf : L"zh-CN";
     Apply();
 }
 

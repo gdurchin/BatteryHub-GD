@@ -17,7 +17,7 @@
 namespace updates {
 namespace {
 constexpr const wchar_t* Settings = L"Software\\WirelessBattery";
-constexpr const wchar_t* Cache = L"Software\\WirelessBattery\\Updates";
+constexpr const wchar_t* Cache = L"Software\\WirelessBattery\\GDUpdates";
 enum class Operation { Idle, Checking, Downloading, Installing };
 struct Result {
     ReleaseInfo release;
@@ -124,7 +124,7 @@ Result FetchRelease() {
     }
     HINTERNET connection = WinHttpConnect(session, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
     HINTERNET req = connection ? WinHttpOpenRequest(connection, L"GET",
-        L"/repos/krisgfx9/Wireless-Device-Battery-Monitor/releases/latest", nullptr,
+        Widen(std::string("/repos/") + Repository + "/releases/latest").c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
     DWORD redirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     bool configured = req && WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redirect, sizeof(redirect));

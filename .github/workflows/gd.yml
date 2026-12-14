@@ -1,9 +1,135 @@
-name: GD release
-on: workflow_dispatch
-permissions: 
+name: BatteryHub GD
+on:
+  schedule:
+    - cron: '17 20 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
   contents: read
+concurrency:
+  group: gd-stable
+  cancel-in-progress: false
 jobs:
-  verify:
+  prepare:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.sync.outputs.sha }}
+      version: ${{ steps.sync.outputs.version }}
+      upstream: ${{ steps.sync.outputs.upstream }}
     steps:
-      - run: echo "GD"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          project=krisgfx9/Wireless-Device-Battery-Monitor
+          git remote add upstream https://github.com/$project.git
+          git fetch --no-tags upstream refs/heads/main:refs/remotes/upstream/main
+          git push origin refs/remotes/upstream/main:refs/heads/upstream-main
+          tag=$(gh api repos/$project/releases/latest --jq .tag_name)
+          [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
+          patch=${BASH_REMATCH[3]}
+          revision=$(cat GD_REVISION)
+          [[ "$revision" =~ ^[1-9][0-9]?$ ]]
+          version="${tag%.*}.$((10#$patch * 100 + revision))"
+          version=${version#v}
+          git fetch --no-tags upstream "refs/tags/$tag"
+          target=$(git rev-parse 'FETCH_HEAD^{commit}')
+          git merge-base --is-ancestor "$target" upstream/main
+          if gh release view "v$version" --json isDraft --jq '.isDraft' | grep -qx false; then
+            git merge-base --is-ancestor "$target" HEAD
+            echo "Already published v$version"
+            exit 0
+          fi
+          git config user.name 'BatteryHub GD'
+          git config user.email 'batteryhub-gd@users.noreply.github.com'
+          git merge --no-edit --no-ff "$target"
+          git diff --exit-code "$GITHUB_SHA" HEAD -- .github/workflows src/update_public_key.h scripts/gd-check.py
+          sha=$(git rev-parse HEAD)
+          if [[ "$sha" != "$GITHUB_SHA" ]]; then git push origin HEAD:refs/heads/gd-check-$GITHUB_RUN_ID; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "upstream=$tag" >> "$GITHUB_OUTPUT"
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.sha != ''
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - run: python -X utf8 scripts/gd-check.py
+      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc make
+      - name: Build and test
+        shell: msys2 {0}
+        run: |
+          set -e
+          make -j4 VERSION="$VERSION" CHANNEL=stable
+          make test VERSION="$VERSION" CHANNEL=stable
+      - name: Package Windows build
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          ./installer/build-installer.ps1 -Version $env:VERSION
+          Invoke-WebRequest https://github.com/Sapd/HeadsetControl/releases/download/4.3.0/headsetcontrol-4.3.0.tar.gz -OutFile dist/headsetcontrol-4.3.0.tar.gz
+          if ((Get-FileHash dist/headsetcontrol-4.3.0.tar.gz).Hash -ne '918dcacf8aef347744b36b2d259d76880fa64b3869f0f8ef26b6576b873d28a7') { throw 'HeadsetControl source mismatch' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gd-dist
+          path: dist/*
+          if-no-files-found: error
+  publish:
+    needs: [prepare, build]
+    environment: gd-release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ needs.prepare.outputs.sha }}
+      BASE_TAG: ${{ needs.prepare.outputs.upstream }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gd-dist
+          path: dist
+      - name: Sign exact release files
+        env:
+          GD_KEY: ${{ secrets.GD_SIGNING_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = @("BatteryHub-Setup-$env:VERSION.exe","BatteryHub-$env:VERSION-portable.zip","headsetcontrol-4.3.0.tar.gz")
+          $lines = foreach ($name in $names) { "$((Get-FileHash "dist/$name").Hash.ToLower())  $name" }
+          $data = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")
+          $key = [Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($env:GD_KEY),[Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+          $ecdsa = [Security.Cryptography.ECDsaCng]::new($key)
+          $sig = $ecdsa.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256)
+          if (!$ecdsa.VerifyData($data,$sig,[Security.Cryptography.HashAlgorithmName]::SHA256)) { throw 'Signature check failed' }
+          [IO.File]::WriteAllBytes("dist/SHA256SUMS.txt",$data)
+          [IO.File]::WriteAllText("dist/SHA256SUMS.txt.sig",[Convert]::ToBase64String($sig))
+      - name: Publish tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $repo = $env:GITHUB_REPOSITORY
+          $head = gh api "repos/$repo/branches/main" --jq .commit.sha
+          if ($head -ne $env:GITHUB_SHA) { throw 'Branch changed during build' }
+          if ($head -ne $env:TARGET) {
+            gh api -X PATCH "repos/$repo/git/refs/heads/main" -f sha=$env:TARGET -F force=false --silent
+            if ($LASTEXITCODE) { throw 'Fast-forward failed' }
+          }
+          $files = @("dist/BatteryHub-Setup-$env:VERSION.exe","dist/BatteryHub-$env:VERSION-portable.zip","dist/headsetcontrol-4.3.0.tar.gz","dist/SHA256SUMS.txt","dist/SHA256SUMS.txt.sig")
+          gh release create "v$env:VERSION" @files -R $repo --target $env:TARGET --title "BatteryHub GD $env:VERSION" --notes "基于上游 $env:BASE_TAG。简体中文、雷柏 VT3S V2 和八位堂 Ultimate 三模 Xbox 适配。GD 使用独立的 ECDSA 更新签名，安装程序未使用 Windows 代码签名证书。"
+

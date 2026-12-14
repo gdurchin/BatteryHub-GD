@@ -4,7 +4,10 @@
 
 namespace updates {
 constexpr std::uint64_t MaxDownloadBytes = 100ULL * 1024 * 1024;
-constexpr const char* Repository = "krisgfx9/Wireless-Device-Battery-Monitor";
+#ifndef GD_REPOSITORY
+#define GD_REPOSITORY "local/BatteryHub-GD"
+#endif
+constexpr const char* Repository = GD_REPOSITORY;
 
 struct Version {
     unsigned major = 0, minor = 0, patch = 0;

@@ -6,6 +6,12 @@ CHANNEL  ?= dev
 .DEFAULT_GOAL := BatteryHub.exe
 CXXFLAGS ?= -std=c++17 -Os -Wall -Wno-missing-field-initializers -ffunction-sections -fdata-sections \
             -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00
+ifeq ($(CHANNEL),stable)
+ifeq ($(strip $(GITHUB_REPOSITORY)),)
+$(error GD stable builds require GITHUB_REPOSITORY)
+endif
+CXXFLAGS += -DGD_REPOSITORY=\"$(GITHUB_REPOSITORY)\"
+endif
 LDFLAGS  ?= -municode -mwindows -static -s -Wl,--gc-sections
 LIBS     := -lhid -lsetupapi -lcfgmgr32 -lole32 -loleaut32 -lcomctl32 -lgdi32 -lruntimeobject -lws2_32 -lwinhttp -lbcrypt -lversion -lbluetoothapis -ld3d11 -ldxgi -ld2d1 -ldcomp -ldwmapi
 

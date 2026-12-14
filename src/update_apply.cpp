@@ -22,7 +22,7 @@ std::wstring QuoteArgument(const std::wstring& argument) {
 }
 
 namespace {
-constexpr const wchar_t* PendingKey = L"Software\\WirelessBattery\\Updates";
+constexpr const wchar_t* PendingKey = L"Software\\WirelessBattery\\GDUpdates";
 
 std::wstring Wide(const std::string& text) { return std::wstring(text.begin(), text.end()); }
 
