@@ -11,6 +11,48 @@ concurrency:
   group: gd-stable
   cancel-in-progress: false
 jobs:
+  maintenance:
+    name: Record GD sync health
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Record a repository activity checkpoint every 28 days
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # This job runs independently of upstream availability and the release tests.
+          git init -q -b gd-maintenance
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          gh auth setup-git --hostname github.com
+          branch=refs/heads/gd-maintenance
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git fetch --quiet --no-tags --depth=1 origin "$branch"
+            git switch -q --detach FETCH_HEAD
+            last=$(git log -1 --format=%ct)
+            age=$(( $(date +%s) - last ))
+            if (( age < 28 * 86400 )); then
+              echo "Checkpoint current ($((age / 86400)) days old)." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            result=$?
+            [[ "$result" == 2 ]] || exit "$result"
+          fi
+          # Only record public commit IDs and timestamps. Do not execute repository code.
+          mirror=$(git ls-remote --heads origin refs/heads/upstream-main | cut -f1)
+          [[ "$mirror" =~ ^[0-9a-f]{40}$ ]]
+          printf 'checked_utc=%s\nmain=%s\nupstream_main=%s\n' \
+            "$(date -u +%FT%TZ)" "$GITHUB_SHA" "$mirror" > sync-status.txt
+          git add -- sync-status.txt
+          git -c user.name='BatteryHub GD' -c user.email='batteryhub-gd@users.noreply.github.com' \
+            commit -qm 'Record GD synchronization checkpoint'
+          git push --quiet origin "HEAD:$branch"
+          echo "Published checkpoint on gd-maintenance." >> "$GITHUB_STEP_SUMMARY"
   prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
