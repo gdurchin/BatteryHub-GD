@@ -1,0 +1,9 @@
+name: GD release
+on: workflow_dispatch
+permissions: 
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "GD"
