@@ -40,8 +40,13 @@ inline bool DecodeBattery(const std::uint8_t* data, std::size_t size, Battery& o
     } else {
         return false;
     }
+    // VT3S V2 receiver 24AE:1464 repeatedly reports state 0 with a valid level.
+    // Accept only its 19-byte wireless status with embedded PID 4664.
+    // Zero does not confirm charging. Keep rejecting transition frames elsewhere.
+    const bool vt3sLevel = profile == Profile::Nordic54L && size == 19 &&
+        result.connection == Connection::Receiver && result.mousePid == 0x4664 && state == 0;
     // 0 = invalid/transition. Some older firmware uses 7F instead of a level while charging.
-    if (state != 1 && state != 2) return false;
+    if (!vt3sLevel && state != 1 && state != 2) return false;
     if (percent > 100 && !(profile == Profile::LegacyVT3Pro && state == 2 && percent == 0x7F)) return false;
     result.charging = state == 2;
     if (percent <= 100) result.percent = (int)percent;

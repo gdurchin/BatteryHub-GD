@@ -15,6 +15,19 @@ int main() {
     assert(b.percent == 25 && !b.charging && b.mousePid == 0x4617);
     assert(b.connection == Rapoo::Connection::Receiver);
 
+    // VT3S V2: reproduce observed status fields using a synthetic DPI payload.
+    auto v2 = captured;
+    v2[13] = 0x64; v2[7] = 0; v2[8] = 84;
+    assert(Rapoo::DecodeBattery(v2.data(), v2.size(), b));
+    assert(b.mousePid == 0x4664 && b.percent == 84 && !b.charging);
+    assert(!Rapoo::DecodeBattery(v2.data(), 16, b));
+    v2[1] = 0x22;
+    assert(!Rapoo::DecodeBattery(v2.data(), v2.size(), b));
+    v2[1] = 0x20; v2[8] = 101;
+    assert(!Rapoo::DecodeBattery(v2.data(), v2.size(), b));
+    v2[8] = 87; v2[7] = 2;
+    assert(Rapoo::DecodeBattery(v2.data(), v2.size(), b) && b.charging);
+
     // Also captured live after connecting the cable (before its percentage increased).
     const std::vector<std::uint8_t> capturedCable = {
         0x07, 0x22, 0x03, 0x20, 0x03, 0x20, 0x03, 0x02, 0x19, 0x00,

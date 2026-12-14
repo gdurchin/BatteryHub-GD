@@ -42,6 +42,7 @@ const Model kModels[] = {
     { 0x4612, 0x1412, L"Rapoo VT3" },
     { 0x4617, 0x1417, L"Rapoo VT3 Max (Gen 2)" },
     { 0x4B06, 0x1B06, L"Rapoo VT3 Max V2" },
+    { 0x4664, 0x1464, L"Rapoo VT3S V2" },
     { 0x4611, 0x1411, L"Rapoo VT3S" },
     { 0x4621, 0x1421, L"Rapoo VT3S Max" },
     { 0x4613, 0x1413, L"Rapoo VT7" },

@@ -260,5 +260,17 @@ int main() {
     ctx.Claim(receiver.vid, receiver.pid);
     PollRapoo(ctx);
     assert(opens == 0);
+    auto vt = Status(false, 84);
+    vt[7] = 0; vt[13] = 0x64;
+    for (int pct : {84, 83}) {
+        ctx = {};
+        ctx.colls = { Collection(0x1464, L"vt3sv2") };
+        vt[8] = (BYTE)pct;
+        reports = { { L"vt3sv2", { vt } } };
+        PollRapoo(ctx);
+        assert(ctx.out.size() == 1 && ctx.out[0].key == L"rapoo:4664");
+        assert(ctx.out[0].name == L"Rapoo VT3S V2" && ctx.out[0].percent == pct);
+        assert(!ctx.out[0].charging && ctx.out[0].connected && !ctx.out[0].asleep);
+    }
     std::puts("Rapoo driver tests passed (discovery, identity, deduplication, timeout, legacy, filtering).");
 }
