@@ -57,6 +57,9 @@ IRawGameControllerStatics* Statics() {
 
 // Adds Xbox controllers with a real percentage. Returns how many were added; `thirdParty` counts
 // the non-Microsoft ones among them.
+bool ValidUltimateCapacity(bool haveRemaining, int r, int f) {
+    return haveRemaining && f > 0 && r >= 0 && r <= f;
+}
 int PollWgi(PollContext& ctx, int& thirdParty) {
     thirdParty = 0;
     IRawGameControllerStatics* statics = Statics();
@@ -73,6 +76,7 @@ int PollWgi(PollContext& ctx, int& thirdParty) {
         raw->get_HardwareVendorId(&vid);
         raw->get_HardwareProductId(&pid);
         if (ctx.IsClaimed(vid, pid)) { Release(raw); continue; }  // a vendor driver already reads this pad
+        const bool ultimate3mode = vid == 0x2DC8 && pid == 0x201B;
         IGameControllerBatteryInfo* info = nullptr;
         IBatteryReport* report = nullptr;
         if (coarse_level::WgiHasRealBattery(vid, pid) && SUCCEEDED(raw->QueryInterface(__uuidof(IGameControllerBatteryInfo), (void**)&info)) && info &&
@@ -81,11 +85,12 @@ int PollWgi(PollContext& ctx, int& thirdParty) {
             report->get_RemainingCapacityInMilliwattHours(&rem);
             report->get_FullChargeCapacityInMilliwattHours(&full);
             INT32 r = 0, f = 0;
-            if (rem) rem->get_Value(&r);
+            bool haveRemaining = rem && SUCCEEDED(rem->get_Value(&r));
             if (full) full->get_Value(&f);
             ABI::Windows::System::Power::BatteryStatus st = ABI::Windows::System::Power::BatteryStatus_NotPresent;
             report->get_Status(&st);
-            if (f > 0 && st != ABI::Windows::System::Power::BatteryStatus_NotPresent) {
+            if (f > 0 && st != ABI::Windows::System::Power::BatteryStatus_NotPresent &&
+                (!ultimate3mode || ValidUltimateCapacity(haveRemaining, r, f))) {
                 DeviceStatus s;
                 s.key = L"xbox:" + Hex4(pid) + L":" + std::to_wstring(i);
                 s.name = L"Xbox controller";
@@ -106,7 +111,11 @@ int PollWgi(PollContext& ctx, int& thirdParty) {
                     s.name = pid == 0x2072 ? L"8BitDo Ultimate 3 Controller for Xbox" : L"8BitDo controller";
                 s.kind = DeviceKind::Gamepad;
                 s.via = L"Xbox Wireless / Bluetooth";
-                s.percent = Clamp100(r * 100 / f);
+                if (ultimate3mode) {
+                    s.name = L"8BitDo Ultimate 3-mode Xbox";
+                    s.via = L"2.4 GHz receiver";
+                }
+                s.percent = Clamp100(int(100LL * r / f));
                 s.charging = st == ABI::Windows::System::Power::BatteryStatus_Charging;
                 // Capacities for the dashboard's battery health (PR #3946).
                 s.hasCapacity = true;
@@ -202,9 +211,28 @@ void PollXInput(PollContext& ctx) {
         const bool knownPad = api.capsEx && api.capsEx(1, user, 0, &cx) == ERROR_SUCCESS && cx.vid;
         if (knownPad && ctx.IsClaimed(cx.vid, cx.pid)) continue;
         // An Xbox 360-protocol pad (third-party pads in XInput mode) is never among the precise ones.
-        const bool coarseOnly = knownPad && !coarse_level::WgiHasRealBattery(cx.vid, cx.pid);
+        // GIP may expose no capacity. Use the actual connected XInput slot in that case.
+        const bool ultimate3mode = knownPad && cx.vid == 0x2DC8 && cx.pid == 0x201B;
+        const bool coarseOnly = ultimate3mode || (knownPad && !coarse_level::WgiHasRealBattery(cx.vid, cx.pid));
         XINPUT_BATTERY_INFORMATION pad{};
         const bool hasPad = query(user, BATTERY_DEVTYPE_GAMEPAD, pad);
+        if (ultimate3mode) {
+            DeviceStatus padStatus;
+            padStatus.name = L"8BitDo Ultimate 3-mode Xbox";
+            padStatus.via = L"2.4 GHz receiver";
+            padStatus.key = L"8bitdo:201B:slot:" + std::to_wstring(user);
+            padStatus.kind = DeviceKind::Gamepad;
+            padStatus.vid = cx.vid;
+            if (hasPad && pad.BatteryType != BATTERY_TYPE_UNKNOWN && pad.BatteryLevel <= BATTERY_LEVEL_FULL) {
+                auto level = coarse_level::FromXInput(pad.BatteryLevel);
+                padStatus.percent = level.percent;
+                padStatus.levelText = level.text;
+            } else {
+                padStatus.note = L"Reading unavailable";
+            }
+            ctx.out.push_back(padStatus);
+            continue;
+        }
         for (BYTE type : { (BYTE)BATTERY_DEVTYPE_GAMEPAD, (BYTE)BATTERY_DEVTYPE_HEADSET }) {
             if (type == BATTERY_DEVTYPE_GAMEPAD && (btXbox || precise > 0) && !coarseOnly) continue;  // already shown precisely
             if (type == BATTERY_DEVTYPE_HEADSET && skipHeadset) continue;

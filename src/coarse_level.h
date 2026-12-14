@@ -19,7 +19,7 @@ inline bool IsXusbPad(std::uint16_t vid, std::uint16_t pid) {
 // Xbox One / Series pads, GameSir in Xbox (GIP) mode (e.g. G7 Pro on its receiver, 3537:105E), and
 // 8BitDo's Xbox-licensed Ultimate 3 Controller for Xbox (2DC8:2072, whose receiver has no HID interface).
 inline bool WgiHasRealBattery(std::uint16_t vid, std::uint16_t pid) {
-    if (vid == 0x2DC8) return pid == 0x2072;
+    if (vid == 0x2DC8) return pid == 0x2072 || pid == 0x201B; // Ultimate 3-mode Xbox GIP receiver
     return (vid == 0x045E || vid == 0x3537) && !IsXusbPad(vid, pid);
 }
 
