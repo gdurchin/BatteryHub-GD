@@ -43,10 +43,15 @@ jobs:
           git fetch --no-tags upstream "refs/tags/$tag"
           target=$(git rev-parse 'FETCH_HEAD^{commit}')
           git merge-base --is-ancestor "$target" upstream/main
-          if gh release view "v$version" --json isDraft --jq '.isDraft' | grep -qx false; then
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --jq 'if .draft or .prerelease then "incomplete" else "published" end')
+            [[ "$state" == published ]]
             git merge-base --is-ancestor "$target" HEAD
-            echo "Already published v$version"
+            echo "Already published v$version" >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          else
+            result=$?
+            [[ "$result" == 2 ]] || exit "$result"
           fi
           git config user.name 'BatteryHub GD'
           git config user.email 'batteryhub-gd@users.noreply.github.com'
