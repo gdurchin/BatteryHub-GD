@@ -1,10 +1,6 @@
 #pragma once
-// Release signatures. Every release carries SHA256SUMS.txt (hashes of the setup and the portable zip,
-// written by CI) and SHA256SUMS.txt.sig, made by the maintainer on their own PC with
-// scripts/sign-release.ps1. The private key never goes to GitHub, so a hacked account or workflow
-// cannot publish an update this app would install: the setup's hash has to be in a list signed by
-// one of the public keys in update_public_key.h.
-//
+// GD uses an isolated release job and a main-only GitHub environment for ECDSA signing.
+// The installed client trusts the pinned public key, not an unauthenticated checksum.
 // Signature: ECDSA P-256 over SHA-256 of the file's bytes, 64 bytes r || s, base64 in the .sig file.
 #include <cstddef>
 #include <string>

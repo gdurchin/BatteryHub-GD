@@ -49,6 +49,8 @@
 #include "widget.h"
 #include "app_version.h"
 #include "update_win.h"
+#include "update_core.h"
+#include <cstring>
 #include "update_apply.h"
 #include "audio_mute.h"
 #include "hotkey_model.h"
@@ -141,9 +143,10 @@ const wchar_t* const kIconColorNames[] = { L"Red", L"Orange", L"Yellow", L"Green
 // "Red at or below" levels; 15 is the default.
 const int kWarnLevels[] = { 50, 40, 30, 20, 15, 10, 5 };
 // Where every release is listed, for "Install another version...".
-const wchar_t* kReleasesPage = L"https://git.krisgfx.com/krisgfx/Wireless-Device-Battery-Monitor/releases";
+const std::wstring kReleasesPage = L"https://github.com/" +
+    std::wstring(updates::Repository, updates::Repository + std::strlen(updates::Repository)) + L"/releases";
 
-const wchar_t* kAppName = L"BatteryHub";
+const wchar_t* kAppName = L"BatteryHub GD";
 const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const wchar_t* kRunValue = L"WirelessBattery";
 
@@ -3120,7 +3123,7 @@ void RunMenuCommand(UINT cmd, const MenuContext& ctx) {
                 SetIdleMinutes(controller_idle::kIntervals[cmd - ID_IDLE_FIRST]);
             } else if (cmd == ID_INSTALL_OTHER) {
                 // Every release, older ones included; each has its setup and checksum to download.
-                ShellExecuteW(nullptr, L"open", kReleasesPage, nullptr, nullptr, SW_SHOWNORMAL);
+                ShellExecuteW(nullptr, L"open", kReleasesPage.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             } else if (cmd >= ID_FORGET_FIRST && cmd < ID_FORGET_FIRST + gone.size()) {
                 DeleteDevice(gone[cmd - ID_FORGET_FIRST]);
             } else if (cmd >= ID_HSC_FIRST && cmd < ID_HSC_FIRST + HSC_MAX_DEVICES * headset_settings::kSlotCount) {

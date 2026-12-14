@@ -78,7 +78,7 @@ jobs:
         run: |
           set -e
           make -j4 VERSION="$VERSION" CHANNEL=stable
-          make test VERSION="$VERSION" CHANNEL=stable
+          make -j3 test VERSION="$VERSION" CHANNEL=stable
       - name: Package Windows build
         run: |
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
@@ -107,6 +107,7 @@ jobs:
           path: dist
       - name: Sign exact release files
         env:
+          GH_TOKEN: ${{ github.token }}
           GD_KEY: ${{ secrets.GD_SIGNING_KEY }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -115,6 +116,9 @@ jobs:
           $data = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n") + "`n")
           $key = [Security.Cryptography.CngKey]::Import([Convert]::FromBase64String($env:GD_KEY),[Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
           $ecdsa = [Security.Cryptography.ECDsaCng]::new($key)
+          $trusted = gh api "repos/$env:GITHUB_REPOSITORY/contents/src/update_public_key.h?ref=$env:TARGET" -H "Accept: application/vnd.github.raw+json"
+          $public = [Convert]::ToBase64String($key.Export([Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
+          if (!(($trusted -join ' ').Contains($public))) { throw 'Wrong signing key' }
           $sig = $ecdsa.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256)
           if (!$ecdsa.VerifyData($data,$sig,[Security.Cryptography.HashAlgorithmName]::SHA256)) { throw 'Signature check failed' }
           [IO.File]::WriteAllBytes("dist/SHA256SUMS.txt",$data)
@@ -132,4 +136,3 @@ jobs:
           }
           $files = @("dist/BatteryHub-Setup-$env:VERSION.exe","dist/BatteryHub-$env:VERSION-portable.zip","dist/headsetcontrol-4.3.0.tar.gz","dist/SHA256SUMS.txt","dist/SHA256SUMS.txt.sig")
           gh release create "v$env:VERSION" @files -R $repo --target $env:TARGET --title "BatteryHub GD $env:VERSION" --notes "基于上游 $env:BASE_TAG。简体中文、雷柏 VT3S V2 和八位堂 Ultimate 三模 Xbox 适配。GD 使用独立的 ECDSA 更新签名，安装程序未使用 Windows 代码签名证书。"
-
