@@ -1,21 +1,14 @@
-name: GD 501 portable taskbar smoke
+name: GD 501 published asset verification
 on:
   push:
     branches: [ci/gd501]
-permissions:
-  actions: read
+permissions: {}
 jobs:
   acceptance:
     if: github.repository == 'gdurchin/BatteryHub-GD' && github.ref == 'refs/heads/ci/gd501'
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: gd501-unsigned
-          run-id: 51800970843
-          github-token: ${{ github.token }}
-          path: candidate
       - name: Validate a fresh runner and immutable inputs
         shell: pwsh
         run: |
@@ -23,48 +16,101 @@ jobs:
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
           if ((Test-Path HKCU:\Software\WirelessBattery) -or (Test-Path "$env:LOCALAPPDATA\WirelessBattery") -or (Get-Process BatteryHub -ErrorAction SilentlyContinue)) { throw 'Existing profile' }
           Invoke-WebRequest 'https://github.com/gdurchin/BatteryHub-GD/releases/download/v1.1.401/BatteryHub-Setup-1.1.401.exe' -OutFile baseline.exe
+          New-Item -ItemType Directory -Path candidate | Out-Null
+          foreach ($file in 'BatteryHub-Setup-1.1.501.exe','BatteryHub-1.1.501-portable.zip') {
+            Invoke-WebRequest "https://github.com/gdurchin/BatteryHub-GD/releases/download/v1.1.501/$file" -OutFile "candidate/$file"
+          }
           $pinned = @{
             'baseline.exe' = 'b27ab903d52d403d9b5a41c7184be6620a7ff6d261720f33c0ec2e2a14a5f019'
-            'candidate/BatteryHub-Setup-1.1.501.exe' = 'DC83C8244A743DC111F8AA06E956842959739436E24249A65A54216477D09028'
-            'candidate/BatteryHub-1.1.501-portable.zip' = '8DEDC76D1E4A8D43E0513A028CC973FDE5C8C2BF6E0218C01CADFEFB245C89D0'
+            'candidate/BatteryHub-Setup-1.1.501.exe' = '3cca32c20a854471a4983eafa992ab0ff28b13de15c6f7f076f02fca06f0bfa5'
+            'candidate/BatteryHub-1.1.501-portable.zip' = 'a8eba6b4fef91e46d7fa19f9ede35fdee8e1e309bedc364c861e381267dc6818'
           }
           foreach ($entry in $pinned.GetEnumerator()) {
             if ((Get-FileHash $entry.Key).Hash -ne $entry.Value) { throw 'Hash mismatch' }
             Write-Host "Verified $($entry.Key) $($entry.Value)"
           }
           Expand-Archive candidate/BatteryHub-1.1.501-portable.zip portable
-      - name: Verify portable demo widget on an isolated Explorer taskbar
-        shell: python
+      - name: Installed application lifecycle, history recovery and JSON exports
+        shell: pwsh
         run: |
-          import ctypes as c, os, subprocess, time
-          from ctypes import wintypes as w
-          from pathlib import Path
-          assert os.environ['RUNNER_ENVIRONMENT']=='github-hosted'
-          u=c.WinDLL('user32')
-          u.FindWindowW.restype=u.FindWindowExW.restype=w.HWND
-          u.FindWindowExW.argtypes=[w.HWND,w.HWND,w.LPCWSTR,w.LPCWSTR]
-          u.IsWindowVisible.argtypes=[w.HWND]
-          u.GetWindowThreadProcessId.argtypes=[w.HWND,c.POINTER(w.DWORD)]
-          u.GetWindowRect.argtypes=[w.HWND,c.POINTER(w.RECT)]
-          bar=u.FindWindowW('Shell_TrayWnd',None)
-          if not bar or not u.IsWindowVisible(bar):
-              raise RuntimeError('No visible Explorer taskbar on hosted desktop')
-          exe=str(Path('portable/BatteryHub.exe').resolve())
-          app=subprocess.Popen([exe,'--demo'])
-          try:
-              for i in range(45):
-                  time.sleep(1)
-                  if app.poll() is not None: raise RuntimeError('Premature exit')
-                  child=u.FindWindowExW(bar,None,'WirelessBatteryWidget',None)
-                  pid=w.DWORD()
-                  rect=w.RECT()
-                  if child and u.GetWindowThreadProcessId(child,c.byref(pid)) and pid.value==app.pid and u.IsWindowVisible(child) and u.GetWindowRect(child,c.byref(rect)):
-                      width,height=rect.right-rect.left,rect.bottom-rect.top
-                      if width>1 and height>1:
-                          print('PASS visible portable demo taskbar widget',width,height)
-                          break
-              else: raise RuntimeError('No visible demo widget')
-          finally:
-              subprocess.run([exe,'--quit'],check=True,timeout=40)
-              assert app.wait(timeout=20)==0
-          print('PASS shutdown')
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
+          $dir = Join-Path $env:RUNNER_TEMP 'GD501-Acceptance'
+          if (Test-Path $dir) { throw 'Existing installation' }
+          $exe = Join-Path $dir 'BatteryHub.exe'
+          $reg = 'HKCU:\Software\WirelessBattery'
+          $folder = Join-Path $env:LOCALAPPDATA WirelessBattery
+          $history = Join-Path $folder battery_history.tsv
+          $aliasList = [string[]]@('rapoo:4664','测试鼠标')
+          $pref = "rapoo:4664`tcolor=123456`twarn=20"
+          function Install-TestVersion($path,$version,$upgrade) {
+            $flags = @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""',('/DIR="' + $dir + '"'),"/WBUPDATE=$upgrade")
+            $setup = Start-Process -FilePath (Resolve-Path $path).Path -ArgumentList $flags -WindowStyle Hidden -PassThru -Wait
+            if ($setup.ExitCode -ne 0) { throw "Installer exit $($setup.ExitCode)" }
+            if ((Get-Item $exe).VersionInfo.ProductVersion.Trim() -ne $version) { throw 'Installed version mismatch' }
+            Write-Host "PASS installed $version SHA256=$((Get-FileHash $exe).Hash)"
+          }
+          function Test-Sample {
+            $state = Get-ItemProperty -LiteralPath $reg
+            if (($state.DeviceAliases -join '|') -cne ($aliasList -join '|')) { throw 'Alias changed' }
+            if (($state.DevicePrefs -join '|') -cne $pref -or $state.PollIntervalSeconds -ne 30) { throw 'Preferences changed' }
+            if ((Get-FileHash $history).Hash -ne $expected) { throw 'History changed' }
+            Write-Host 'PASS history, alias, preferences and 30 second interval'
+          }
+          function Test-Startup {
+            $started = [DateTime]::UtcNow
+            $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+            $status = Join-Path $folder status.json
+            $fresh = $false
+            for ($i=0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              if ($app.HasExited) { break }
+              if ((Test-Path $status) -and (Get-Item $status).LastWriteTimeUtc -ge $started) {
+                $snapshot = Get-Content -Raw $status | ConvertFrom-Json
+                if ($snapshot.version -ne 1 -or $snapshot.source -ne 'snapshot' -or $snapshot.devices -isnot [array]) { throw 'Invalid status export' }
+                $fresh = $true
+                break
+              }
+            }
+            if (!$fresh) { throw 'Fresh status.json missing' }
+            if ($app.HasExited) { throw "Premature exit $($app.ExitCode)" }
+            $quit = Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru -Wait
+            if ($quit.ExitCode -ne 0 -or !$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Application shutdown failed' }
+            Write-Host 'PASS normal startup, fresh status.json and normal quit'
+          }
+          Install-TestVersion baseline.exe 1.1.401 0
+          $oldHash = (Get-FileHash $exe).Hash
+          if ($oldHash -ne 'B9C46813BF18831394960335D467675D2516DB7263CB31CF194A9E343DC53DBD') { throw 'Unexpected old binary' }
+          if (!(Test-Path $reg)) { New-Item $reg | Out-Null }
+          New-ItemProperty $reg DeviceAliases -PropertyType MultiString -Value $aliasList | Out-Null
+          New-ItemProperty $reg DevicePrefs -PropertyType MultiString -Value ([string[]]@($pref)) | Out-Null
+          New-ItemProperty $reg PollIntervalSeconds -PropertyType DWord -Value 30 | Out-Null
+          [IO.Directory]::CreateDirectory($folder) | Out-Null
+          $t = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1800
+          $key = '0000007200000061000000700000006F0000006F0000003A00000034000000360000003600000034'
+          [IO.File]::WriteAllText($history,"$t`t$key`t84`t0`n$($t+900)`t$key`t83`t0`n")
+          $expected = (Get-FileHash $history).Hash
+          Test-Startup
+          Test-Sample
+          Install-TestVersion candidate/BatteryHub-Setup-1.1.501.exe 1.1.501 1
+          Test-Sample
+          foreach ($name in 'BatteryHub.exe','headsetcontrol.exe','LICENSE.txt','THIRD_PARTY_NOTICES.txt') {
+            if ((Get-FileHash "$dir\$name").Hash -ne (Get-FileHash "portable\$name").Hash) { throw "Portable mismatch $name" }
+            Write-Host "PASS identical $name"
+          }
+          [IO.File]::AppendAllText($history,"invalid row`nincomplete")
+          Test-Startup
+          Test-Sample
+          Write-Host 'PASS dropped invalid tail, retained exact valid history'
+          Test-Startup
+          Test-Sample
+          $export = Join-Path $env:RUNNER_TEMP 'export.json'
+          $cli = Start-Process -FilePath $exe -ArgumentList '--json' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $export
+          $json = Get-Content -Raw $export | ConvertFrom-Json -NoEnumerate
+          if ($cli.ExitCode -ne 0 -or $json -isnot [array]) { throw 'CLI JSON failed' }
+          Write-Host 'PASS --json array'
+          Install-TestVersion baseline.exe 1.1.401 0
+          if ((Get-FileHash $exe).Hash -ne $oldHash) { throw 'Rollback mismatch' }
+          Test-Startup
+          Test-Sample
+          Write-Host 'PASS 401 -> 501 -> 401'
