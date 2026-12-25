@@ -34,11 +34,13 @@ bool HidDev::Open(const HidColl& c) {
     return true;
 }
 void HidDev::Close() { h_ = INVALID_HANDLE_VALUE; }
-// The VT3SE query (feature report out, input report back) is not exercised here: no 189F collection.
+// Simulate the two VT3SE collections independently.
 bool HidDev::OpenReadOnly(const HidColl& c) { return Open(c); }
 bool HidDev::OpenFeatureOnly(const HidColl& c) { return Open(c); }
 void HidDev::Flush() {}
-bool HidDev::SetFeature(const std::vector<BYTE>&) { return false; }
+bool HidDev::SetFeature(const std::vector<BYTE>& b) {
+    return c_.pid == 0x189F && b == std::vector<BYTE>{0, 0x80, 1, 0, 0, 0, 0, 0, 0x7E};
+}
 int HidDev::Read(std::vector<BYTE>& out, int timeoutMs) {
     assert(timeoutMs > 0 && timeoutMs <= 5000);
     auto& queue = reports[c_.path];
@@ -272,5 +274,30 @@ int main() {
         assert(ctx.out[0].name == L"Rapoo VT3S V2" && ctx.out[0].percent == pct);
         assert(!ctx.out[0].charging && ctx.out[0].connected && !ctx.out[0].asleep);
     }
+    ctx = {};
+    ctx.colls = { Collection(0x1464, L"vt3sv2") };
+    PollRapoo(ctx);
+    assert(ctx.out.empty()); // silence must never become a fresh reading
+    ctx = {};
+    PollRapoo(ctx);
+    assert(ctx.out.empty());
+    ctx.colls = { Collection(0x1464, L"vt3sv2") };
+    reports = { { L"vt3sv2", { vt } } };
+    PollRapoo(ctx);
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"rapoo:4664" && ctx.out[0].percent == 83);
+    auto rx = Collection(0x189F, L"vt3se-in", 8), tx = Collection(0x189F, L"vt3se-out", 0);
+    rx.caps.UsagePage = 0xFF01;
+    tx.caps.UsagePage = 0xFF02;
+    rx.caps.Usage = tx.caps.Usage = 1;
+    tx.caps.FeatureReportByteLength = 9;
+    ctx = {};
+    ctx.colls = {rx, tx};
+    reports = {{rx.path, {{6,0x56,101}, {6,0x55,40}, {6,0x56,57,0,0,0,0,0}}}};
+    PollRapoo(ctx);
+    assert(ctx.out.size() == 1 && ctx.out[0].key == L"rapoo:vt3se" && ctx.out[0].percent == 57);
+    ctx = {};
+    ctx.colls = {rx, tx};
+    PollRapoo(ctx);
+    assert(ctx.out.empty());
     std::puts("Rapoo driver tests passed (discovery, identity, deduplication, timeout, legacy, filtering).");
 }

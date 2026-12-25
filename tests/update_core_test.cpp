@@ -33,6 +33,14 @@ std::string Replace(std::string value, const std::string& before, const std::str
 }
 
 int main() {
+    // Each new version is announced once, by the automatic check only, and not right at startup.
+    assert(NoticeDue(true, "v1.1.6", "", 30000));
+    assert(NoticeDue(true, "v1.1.6", "v1.1.5", 30000));
+    assert(!NoticeDue(true, "v1.1.6", "v1.1.6", 30000));
+    assert(!NoticeDue(false, "v1.1.6", "", 30000));
+    assert(!NoticeDue(true, "", "", 30000));
+    assert(!NoticeDue(true, "v1.1.6", "", 29999));
+
     Version current, candidate;
     assert(ParseVersion("1.0.9", current));
     assert(ParseVersion("v1.0.10", candidate) && Newer(candidate, current));
@@ -48,6 +56,7 @@ int main() {
     assert(!ValidDigest(std::string(64, 'a'), hex));
     ReleaseInfo result;
     auto valid = Release("v1.0.10", "[" + Asset() + SignedAssets() + "]");
+    assert(ParseRelease(Replace(valid, Repository, "krisgfx9/Wireless-Device-Battery-Monitor"), current, result) == ReleaseResult::Invalid);
     assert(ParseRelease(valid, current, result) == ReleaseResult::Available && result.CanInstall());
     assert(result.size == 42 && result.sha256 == std::string(64, 'a'));
     assert(result.sumsSize == 200 && result.signatureSize == 89);

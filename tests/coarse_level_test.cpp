@@ -18,6 +18,11 @@ int main() {
     assert(!WgiHasRealBattery(0x2DC8, 0x3106));  // 8BitDo in X-input mode
     assert(!WgiHasRealBattery(0x2DC8, 0x310A));  // Ultimate 2C: a constant 1000/1000 mWh (PR #4290)
     assert(WgiHasRealBattery(0x2DC8, 0x201B));
+    assert(ValidUltimateCapacity(true, 420, 1000));
+    assert(!ValidUltimateCapacity(false, 0, 1000));
+    assert(!ValidUltimateCapacity(true, 0, 0));
+    assert(!ValidUltimateCapacity(true, -1, 1000));
+    assert(!ValidUltimateCapacity(true, 1001, 1000));
     assert(!WgiHasRealBattery(0x2DC8, 0x200F));
     assert(WgiHasRealBattery(0x2DC8, 0x2072));   // 8BitDo Ultimate 3 for Xbox (GIP)
 

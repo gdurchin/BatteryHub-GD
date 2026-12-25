@@ -23,6 +23,10 @@ inline bool WgiHasRealBattery(std::uint16_t vid, std::uint16_t pid) {
     return (vid == 0x045E || vid == 0x3537) && !IsXusbPad(vid, pid);
 }
 
+inline bool ValidUltimateCapacity(bool haveRemaining, int r, int f) {
+    return haveRemaining && f > 0 && r >= 0 && r <= f;
+}
+
 struct Coarse {
     int percent;  // only fills the battery bar and low-battery checks; never shown as a number
     const wchar_t* text;

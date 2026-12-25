@@ -53,8 +53,49 @@ jobs:
             commit -qm 'Record GD synchronization checkpoint'
           git push --quiet origin "HEAD:$branch"
           echo "Published checkpoint on gd-maintenance." >> "$GITHUB_STEP_SUMMARY"
+  mirror:
+    if: github.ref == 'refs/heads/main' && github.repository == 'gdurchin/BatteryHub-GD'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Fast-forward upstream-main
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/krisgfx9/Wireless-Device-Battery-Monitor.git
+          git fetch --no-tags upstream refs/heads/main:refs/remotes/upstream/main
+          git merge-base --is-ancestor origin/upstream-main upstream/main
+          git push origin refs/remotes/upstream/main:refs/heads/upstream-main
+          test "$(git ls-remote origin refs/heads/upstream-main | cut -f1)" = "$(git rev-parse upstream/main)"
+  detect:
+    if: github.ref == 'refs/heads/main' && github.repository == 'gdurchin/BatteryHub-GD'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.inventory.outputs.version }}
+      upstream: ${{ steps.inventory.outputs.upstream }}
+      target: ${{ steps.inventory.outputs.target }}
+      needed: ${{ steps.inventory.outputs.needed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/gd-detect.py | tee -a "$GITHUB_STEP_SUMMARY"
   prepare:
-    if: github.ref == 'refs/heads/main'
+    needs: [mirror, detect]
+    if: success() && needs.detect.outputs.needed == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,37 +109,18 @@ jobs:
           fetch-depth: 0
       - id: sync
         env:
-          GH_TOKEN: ${{ github.token }}
+          target: ${{ needs.detect.outputs.target }}
+          tag: ${{ needs.detect.outputs.upstream }}
+          version: ${{ needs.detect.outputs.version }}
         run: |
           set -euo pipefail
-          project=krisgfx9/Wireless-Device-Battery-Monitor
-          git remote add upstream https://github.com/$project.git
-          git fetch --no-tags upstream refs/heads/main:refs/remotes/upstream/main
-          git push origin refs/remotes/upstream/main:refs/heads/upstream-main
-          tag=$(gh api repos/$project/releases/latest --jq .tag_name)
-          [[ "$tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]
-          patch=${BASH_REMATCH[3]}
-          revision=$(cat GD_REVISION)
-          [[ "$revision" =~ ^[1-9][0-9]?$ ]]
-          version="${tag%.*}.$((10#$patch * 100 + revision))"
-          version=${version#v}
-          git fetch --no-tags upstream "refs/tags/$tag"
-          target=$(git rev-parse 'FETCH_HEAD^{commit}')
-          git merge-base --is-ancestor "$target" upstream/main
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --jq 'if .draft or .prerelease then "incomplete" else "published" end')
-            [[ "$state" == published ]]
-            git merge-base --is-ancestor "$target" HEAD
-            echo "Already published v$version" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          else
-            result=$?
-            [[ "$result" == 2 ]] || exit "$result"
-          fi
+          git fetch --no-tags https://github.com/krisgfx9/Wireless-Device-Battery-Monitor.git "refs/tags/$tag"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$target"
+          git merge-base --is-ancestor "$target" origin/upstream-main
           git config user.name 'BatteryHub GD'
           git config user.email 'batteryhub-gd@users.noreply.github.com'
           git merge --no-edit --no-ff "$target"
-          git diff --exit-code "$GITHUB_SHA" HEAD -- .github/workflows src/update_public_key.h scripts/gd-check.py
+          git diff --exit-code "$GITHUB_SHA" HEAD -- .github/workflows src/update_public_key.h scripts/gd-check.py scripts/gd-detect.py scripts/gd-flow-test.py
           sha=$(git rev-parse HEAD)
           if [[ "$sha" != "$GITHUB_SHA" ]]; then git push origin HEAD:refs/heads/gd-check-$GITHUB_RUN_ID; fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
@@ -116,6 +138,7 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - run: python -X utf8 scripts/gd-check.py
+      - run: python -X utf8 scripts/gd-flow-test.py
       - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
         with:
           msystem: MINGW64
@@ -138,7 +161,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, detect]
     environment: gd-release
     runs-on: windows-latest
     permissions:
@@ -146,6 +169,7 @@ jobs:
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TARGET: ${{ needs.prepare.outputs.sha }}
+      BASE_SHA: ${{ needs.detect.outputs.target }}
       BASE_TAG: ${{ needs.prepare.outputs.upstream }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -175,11 +199,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $repo = $env:GITHUB_REPOSITORY
+          $up = 'krisgfx9/Wireless-Device-Battery-Monitor'
+          $latest = gh api "repos/$up/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or $latest -cne $env:BASE_TAG) { throw 'Upstream changed' }
+          $base = gh api "repos/$up/commits/$env:BASE_TAG" --jq .sha
+          if ($LASTEXITCODE -or $base -cne $env:BASE_SHA) { throw 'Upstream tag changed' }
+          $tag = "v$env:VERSION"
+          $refs = gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref'
+          if ($LASTEXITCODE -or $refs -contains "refs/tags/$tag") { throw 'Tag check failed' }
+          $releases = gh api --paginate "repos/$repo/releases" --jq '.[].tag_name'
+          if ($LASTEXITCODE -or $releases -contains $tag) { throw 'Release check failed' }
           $head = gh api "repos/$repo/branches/main" --jq .commit.sha
           if ($head -ne $env:GITHUB_SHA) { throw 'Branch changed during build' }
           if ($head -ne $env:TARGET) {
             gh api -X PATCH "repos/$repo/git/refs/heads/main" -f sha=$env:TARGET -F force=false --silent
             if ($LASTEXITCODE) { throw 'Fast-forward failed' }
           }
+          $final = gh api "repos/$repo/branches/main" --jq .commit.sha
+          if ($LASTEXITCODE -or $final -ne $env:TARGET) { throw 'Release target changed' }
           $files = @("dist/BatteryHub-Setup-$env:VERSION.exe","dist/BatteryHub-$env:VERSION-portable.zip","dist/headsetcontrol-4.3.0.tar.gz","dist/SHA256SUMS.txt","dist/SHA256SUMS.txt.sig")
           gh release create "v$env:VERSION" @files -R $repo --target $env:TARGET --title "BatteryHub GD $env:VERSION" --notes "基于上游 $env:BASE_TAG。简体中文、雷柏 VT3S V2 和八位堂 Ultimate 三模 Xbox 适配。GD 使用独立的 ECDSA 更新签名，安装程序未使用 Windows 代码签名证书。"

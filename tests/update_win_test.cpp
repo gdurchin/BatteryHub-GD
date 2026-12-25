@@ -6,6 +6,12 @@
 namespace httpTest {
 bool rejectTimeouts = false, rejectRedirectPolicy = false;
 unsigned sends = 0;
+std::wstring path;
+HINTERNET WINAPI OpenRequest(HINTERNET c, LPCWSTR verb, LPCWSTR object, LPCWSTR version,
+                             LPCWSTR referrer, LPCWSTR* accept, DWORD flags) {
+    path = object ? object : L"";
+    return WinHttpOpenRequest(c, verb, object, version, referrer, accept, flags);
+}
 
 BOOL WINAPI SetTimeouts(HINTERNET session, int resolve, int connect, int send, int receive) {
     if (rejectTimeouts) return FALSE;
@@ -29,7 +35,9 @@ BOOL WINAPI SendRequest(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_P
 #define WinHttpSetTimeouts httpTest::SetTimeouts
 #define WinHttpSetOption httpTest::SetOption
 #define WinHttpSendRequest httpTest::SendRequest
+#define WinHttpOpenRequest httpTest::OpenRequest
 #include "../src/update_win.cpp"
+#undef WinHttpOpenRequest
 #undef WinHttpSetTimeouts
 #undef WinHttpSetOption
 #undef WinHttpSendRequest
@@ -47,29 +55,35 @@ int main() {
     auto rejectedRedirects = updates::FetchRelease();
     assert(!rejectedRedirects.success && !rejectedRedirects.metadataValid && httpTest::sends == 0);
     httpTest::rejectRedirectPolicy = false;
+    httpTest::path.clear();
     auto offline = updates::FetchRelease();
+    assert(httpTest::path == L"/repos/gdurchin/BatteryHub-GD/releases/latest");
     assert(!offline.success && !offline.metadataValid && httpTest::sends == 1);
 
-    // A real Cancel/Escape after the worker finishes must still veto installation.
-    updates::done = true;
-    updates::cancelled = false;
-    assert(updates::DownloadDialog(nullptr, TDN_BUTTON_CLICKED, IDCANCEL, 0, 0) == S_OK);
-    assert(updates::cancelled);
-    updates::done = false;
-    updates::cancelled = false;
-    assert(updates::DownloadDialog(nullptr, TDN_BUTTON_CLICKED, IDCANCEL, 0, 0) == S_FALSE);
-    assert(updates::cancelled);
-    updates::done = true;
-    updates::cancelled = false;
-    updates::DownloadDialogState dialogState;
-    dialogState.automaticClose = true;
-    assert(updates::DownloadDialog(nullptr, TDN_BUTTON_CLICKED, IDCANCEL, 0,
-        reinterpret_cast<LONG_PTR>(&dialogState)) == S_OK);
-    assert(!updates::cancelled); // Only the timer's automatic close may continue to installation.
-    dialogState.automaticClose = false;
-    assert(updates::DownloadDialog(nullptr, TDN_BUTTON_CLICKED, IDCANCEL, 0,
-        reinterpret_cast<LONG_PTR>(&dialogState)) == S_OK);
-    assert(updates::cancelled);
+    // A real Cancel/Escape must veto installation, also after the worker has finished.
+    struct Progress : updates::Progress {
+        using updates::Progress::Click;
+        using updates::Progress::Key;
+        using updates::Progress::Tick;
+    };
+    for (bool finished : { true, false })
+        for (bool escape : { true, false }) {
+            Progress window;
+            updates::done = finished;
+            updates::cancelled = false;
+            if (escape) assert(window.Key(VK_ESCAPE));
+            else window.Click(1);
+            assert(updates::cancelled && window.stopping);
+            window.Tick();
+            assert(updates::cancelled);  // closing by itself afterwards does not take the veto back
+        }
+    {
+        Progress window;
+        updates::done = true;
+        updates::cancelled = false;
+        window.Tick();
+        assert(!updates::cancelled);  // only the window's own close may continue to installation
+    }
     updates::done = false;
     updates::cancelled = false;
     assert(!updates::Busy());

@@ -176,12 +176,32 @@ void PollDareu(PollContext& ctx) {
         USHORT vid, pid;
         const wchar_t* name;
         bool cable, anyInterface;
+        bool tensPossible = false;  // Areson's own mice send 0..10 here: such a level is not shown
     };
     static const Compx kCompx[] = {
         { 0x260D, 0x1090, L"DAREU EM901X", true, false },
         { 0x260D, 0x1074, L"DAREU EM901X", false, false },
         { 0x260D, 0x1125, L"Sharkoon Skiller SGM50W", false, false },
         { 0x14A5, 0xC009, L"iRocks M31R", false, true },
+        { 0x047D, 0x80D6, L"Kensington SlimBlade Pro", false, false },
+        { 0x3299, 0x006A, L"Endorfy Lix Plus", false, false },
+        { 0x3299, 0x006C, L"Endorfy LIX Plus Onix", false, false },
+        { 0x3299, 0x006E, L"Endorfy 2.4G receiver", false, false },
+        { 0x260D, 0x1062, L"DAREU 260D receiver", false, false },
+        { 0x260D, 0x1079, L"DAREU 260D receiver", false, false },
+        { 0x260D, 0x2017, L"DAREU 260D receiver", false, true },
+        // Device requests with the same two 17-byte collections, hardware untested.
+        { 0x260D, 0x1026, L"DAREU 260D receiver", false, false },
+        { 0x260D, 0x2013, L"DAREU EH755", false, true },
+        { 0x3299, 0x0074, L"Endorfy 2.4G receiver", false, false },
+        { 0x3299, 0x5406, L"SPC Gear LIX Plus Wireless", false, false },
+        { 0x33E4, 0x00AA, L"G-Wolves Hati S", false, false },
+        { 0x33E4, 0x001A, L"G-Wolves HSK Plus ACE", false, false },
+        { 0x292B, 0xF112, L"Studio Pro WHG03P", false, true },
+        { 0x3554, 0xFD01, L"Lenovo Legion R360", false, true },
+        { 0x3554, 0xFD13, L"Carbon Wireless", false, true },
+        { 0x25A7, 0xFA92, L"Xtrfy MZ1 Wireless", false, false, true },
+        { 0x25A7, 0xFA93, L"2.4 GHz wireless mouse", false, false, true },
     };
     // Prefer a valid cable reading over potentially cached receiver telemetry.
     bool em901xRead = false;
@@ -210,6 +230,7 @@ void PollDareu(PollContext& ctx) {
             int left = (int)((LONGLONG)end - (LONGLONG)GetTickCount64());
             if (left <= 0 || input.Read(r, left) < 0) break;
             if (r.size() != 17 || r[0] != 0x09 || r[1] != 0x04 || r[2] != 0 || r[6] > 100) continue;
+            if (m.tensPossible && r[6] <= 10) break;
             DeviceStatus s;
             s.key = L"dareu:" + Hex4(vid) + L":" + Hex4(pid);
             s.name = m.name;
@@ -218,7 +239,7 @@ void PollDareu(PollContext& ctx) {
             s.percent = r[6];
             s.charging = r[7] != 0;
             ctx.Add(s, vid, pid);
-            em901xRead = vid == 0x260D && pid != 0x1125;
+            em901xRead = vid == 0x260D && pid != 0x1125 && pid != 0x1026 && pid != 0x2013;
             break;
         }
     }

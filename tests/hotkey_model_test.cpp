@@ -109,6 +109,15 @@ int main() {
     assert(Lookup(C(kCtrl | kAlt | kShift, 'D')).empty());
     assert(!Lookup(C(kCtrl | kShift, 'M')).empty());          // Discord / Teams mute
     assert(Lookup(C(kWin, '5')).size() == 1);
+    auto translate = +[](const std::wstring& en) -> std::wstring {
+        return en == L"Screenshot of part of the screen" ? L"区域截图" : en;
+    };
+    for (auto q : { L"截图", L"screenshot", L"Win+Shift+S" }) {
+        bool found = false;
+        for (auto* row : Search(q, translate)) found |= row->keys == L"Win+Shift+S";
+        assert(found);
+    }
+    assert(Search(L"截图").empty());
     assert(Search(L"win+l").size() == 1);
     assert(Search(L"screenshot").size() >= 3);
     assert(Search(L"DISCORD").size() >= 2);

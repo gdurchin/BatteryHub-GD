@@ -71,6 +71,9 @@ void ApplyFastPair(DeviceStatus& s, const FastPairBattery& b) {
     part(L"L ", b.left, b.leftChg);
     part(L"R ", b.right, b.rightChg);
     part(L"case ", b.box, b.boxChg);
+    if (b.left >= 0) s.batteries.push_back({ L"Left", b.left, b.leftChg, b.left >= 100 && b.leftChg });
+    if (b.right >= 0) s.batteries.push_back({ L"Right", b.right, b.rightChg, b.right >= 100 && b.rightChg });
+    if (b.box >= 0) s.batteries.push_back({ L"Case", b.box, b.boxChg, b.box >= 100 && b.boxChg });
 }
 
 bool IsBatteryUsage(USHORT page, USAGE usage) {
@@ -130,6 +133,7 @@ DeviceKind KindFromCategory(const std::wstring& c) {
         c.rfind(L"Communication.Phone.", 0) == 0)
         return DeviceKind::Phone;
     if (c == L"Input.Keyboard") return DeviceKind::Keyboard;
+    if (c == L"Input.Touchpad" || c.rfind(L"Input.Digitizer.Touchpad", 0) == 0) return DeviceKind::Touchpad;
     if (c == L"Input.Mouse") return DeviceKind::Mouse;
     if (c == L"Input.Gaming") return DeviceKind::Gamepad;
     if (c.rfind(L"Communication.Headset", 0) == 0 || c == L"Audio.Headphones") return DeviceKind::Headset;
@@ -244,6 +248,13 @@ void ReadHidCharge(HIDP_REPORT_TYPE type, PHIDP_PREPARSED_DATA pp, std::vector<B
     s.charging = charging || full || (ac && !discharging);
 }
 
+bool IsBluetoothHid(const std::wstring& path) {
+    std::wstring p = path;
+    for (auto& ch : p) ch = (wchar_t)towlower(ch);
+    return p.find(L"{00001124-0000-1000-8000-00805f9b34fb}") != std::wstring::npos ||
+           p.find(L"{00001812-0000-1000-8000-00805f9b34fb}") != std::wstring::npos;
+}
+
 }  // namespace
 
 void PollGenericHid(PollContext& ctx) {
@@ -283,13 +294,11 @@ void PollGenericHid(PollContext& ctx) {
                 ULONG val = 0;
                 if (HidP_GetUsageValue(type, v.UsagePage, v.LinkCollection, u, &val, pp, (PCHAR)buf.data(), len) != HIDP_STATUS_SUCCESS)
                     continue;
-                // Apple devices (Magic Trackpad / Mouse / Keyboard) report a plain percentage while
-                // declaring a 0-255 range; Linux handles them with HID_BATTERY_QUIRK_PERCENT.
-                bool percentQuirk = c.vid == 0x05AC && val <= 100;
-                if (percentQuirk) pct = (int)val;
-                else if (v.LogicalMax > v.LogicalMin) pct = Clamp100((int)(((LONG)val - v.LogicalMin) * 100 / (v.LogicalMax - v.LogicalMin)));
-                else if (val <= 100) pct = (int)val;
-                if (pct >= 0) ReadHidCharge(type, pp, buf, s);
+                pct = battery_sanity::ScaleHidBattery(c.vid, val, v.LogicalMin, v.LogicalMax);
+                // Apple Bluetooth input devices (VID 0x004C, report 0x90) assert usage 0x85:0x46
+                // (Fully Charged, byte 1 = 0x04) even while unplugged and discharging on battery,
+                // which would falsely mark them as charging/full.
+                if (pct >= 0 && c.vid != 0x004C) ReadHidCharge(type, pp, buf, s);
             }
             if (pct >= 0) break;
         }
@@ -299,9 +308,10 @@ void PollGenericHid(PollContext& ctx) {
         s.name = HidProduct(c);
         if (s.name.empty()) s.name = L"Wireless device";
         s.key = L"hid:" + Hex4(c.vid) + L":" + Hex4(c.pid);
-        s.via = L"HID";
+        s.via = IsBluetoothHid(c.path) ? L"Bluetooth" : L"HID";
         s.kind = KindFromCollections(ctx.colls, c.vid, c.pid);
         if (s.kind == DeviceKind::Other) s.kind = GuessKind(s.name);
+        else if (s.kind == DeviceKind::Mouse && GuessKind(s.name) == DeviceKind::Touchpad) s.kind = DeviceKind::Touchpad;
         s.percent = battery_sanity::GenericLevel(pct, s.charging);  // a declared but unused field reads 0
         ctx.Add(s, c.vid, c.pid);
     }
@@ -317,6 +327,7 @@ void PollBluetooth(PollContext& ctx) {
     std::map<std::wstring, std::wstring> containerCat;   // container id -> device container category
     std::map<std::wstring, bool> containerConn;          // container id -> main BT device node connected
     std::map<std::wstring, UINT64> containerAddr;        // container id -> Bluetooth address
+    std::map<std::wstring, UINT64> connectedClassicAddr; // connected BTHENUM Classic device only
     std::map<std::wstring, Found> battery;
     SP_DEVINFO_DATA dd{ sizeof(dd) };
     for (DWORD i = 0; SetupDiEnumDeviceInfo(di, i, &dd); i++) {
@@ -348,6 +359,8 @@ void PollBluetooth(PollContext& ctx) {
                 // Classic and LE nodes can share one container. Keep it connected when
                 // either transport is active, regardless of device enumeration order.
                 containerConn[cid] = MergeConnectedState(containerConn[cid], conn != DEVPROP_FALSE);
+                if (conn != DEVPROP_FALSE && !wcsncmp(inst, L"BTHENUM\\DEV_", 12))
+                    if (UINT64 classic = BtAddress(inst)) connectedClassicAddr[cid] = classic;
             }
         }
 
@@ -379,6 +392,13 @@ void PollBluetooth(PollContext& ctx) {
         hidIds[cont] = { c.vid, c.pid };
         if (ctx.IsClaimed(c.vid, c.pid)) reported.insert(cont);
     }
+
+    std::vector<std::uint64_t> connectedHuawei;
+    for (const auto& [cid, classic] : connectedClassicAddr) {
+        auto it = containerName.find(cid);
+        if (it != containerName.end() && HuaweiFreeBudsName(it->second)) connectedHuawei.push_back(classic);
+    }
+    KeepHuaweiFreeBuds(connectedHuawei);
 
     bool watching = false, waited = false;
     for (auto& [cid, f] : battery) {
@@ -414,8 +434,12 @@ void PollBluetooth(PollContext& ctx) {
             if (strong != DeviceKind::Other) s.kind = strong;
         }
         if (s.kind == DeviceKind::Other) s.kind = GuessKind(s.name);
+        else if (s.kind == DeviceKind::Mouse && GuessKind(s.name) == DeviceKind::Touchpad) s.kind = DeviceKind::Touchpad;
         auto addr = containerAddr.find(cid);
-        if (s.kind == DeviceKind::Headset && addr != containerAddr.end()) {
+        auto classic = connectedClassicAddr.find(cid);
+        const bool huawei = online && classic != connectedClassicAddr.end() &&
+                            ReadHuaweiFreeBuds(classic->second, s);
+        if (!huawei && s.kind == DeviceKind::Headset && addr != containerAddr.end()) {
             // The passive BLE watcher starts with the first Bluetooth headset and keeps running. Right
             // after it starts, wait once (up to 3 s) for broadcasts, which come about every 1-2 s.
             bool justStarted = false;
@@ -441,20 +465,13 @@ void PollBluetooth(PollContext& ctx) {
                 s.kind = DeviceKind::Headset;
             }
         }
-        if (s.kind == DeviceKind::Gamepad) s.btContainer = cid;
+        s.btContainer = cid;
         ctx.out.push_back(s);
         ctx.btContainers.insert(cid);
     }
 }
 
 namespace {
-
-bool IsBluetoothHid(const std::wstring& path) {
-    std::wstring p = path;
-    for (auto& ch : p) ch = (wchar_t)towlower(ch);
-    return p.find(L"{00001124-0000-1000-8000-00805f9b34fb}") != std::wstring::npos ||
-           p.find(L"{00001812-0000-1000-8000-00805f9b34fb}") != std::wstring::npos;
-}
 
 // The path hash the PlayStation and Switch Pro drivers put at the end of their keys.
 std::wstring PathHash(const std::wstring& path) {
