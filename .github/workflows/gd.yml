@@ -1,55 +1,98 @@
-name: GD 501 candidate verification
+name: GD 501 hosted Windows acceptance
 on:
   push:
     branches: [ci/gd501]
 permissions:
-  contents: read
-env:
-  VERSION: '1.1.501'
+  actions: read
 jobs:
-  tests:
-    runs-on: windows-latest
-    timeout-minutes: 60
+  acceptance:
+    if: github.repository == 'gdurchin/BatteryHub-GD' && github.ref == 'refs/heads/ci/gd501'
+    runs-on: windows-2025
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 1c3baf0d8991d46a91c3ab54e6bc12833388b18a
-          persist-credentials: false
-      - run: python -X utf8 scripts/gd-check.py
-      - run: python -X utf8 scripts/gd-flow-test.py
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
-        with:
-          msystem: MINGW64
-          install: mingw-w64-x86_64-gcc make
-      - name: Windows regression
-        shell: msys2 {0}
-        run: make -j3 test VERSION="$VERSION" CHANNEL=stable
-  package:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: 1c3baf0d8991d46a91c3ab54e6bc12833388b18a
-          persist-credentials: false
-      - run: python -X utf8 scripts/gd-check.py
-      - run: python -X utf8 scripts/gd-flow-test.py
-      - uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e
-        with:
-          msystem: MINGW64
-          install: mingw-w64-x86_64-gcc make
-      - name: Compile stable candidate
-        shell: msys2 {0}
-        run: make -j4 VERSION="$VERSION" CHANNEL=stable
-      - name: Package Windows build
-        run: |
-          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
-          ./installer/build-installer.ps1 -Version $env:VERSION
-          Invoke-WebRequest https://github.com/Sapd/HeadsetControl/releases/download/4.3.0/headsetcontrol-4.3.0.tar.gz -OutFile dist/headsetcontrol-4.3.0.tar.gz
-          if ((Get-FileHash dist/headsetcontrol-4.3.0.tar.gz).Hash -ne '918dcacf8aef347744b36b2d259d76880fa64b3869f0f8ef26b6576b873d28a7') { throw 'HeadsetControl source mismatch' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: gd501-unsigned
-          retention-days: 7
-          path: dist/*
-          if-no-files-found: error
+          run-id: 51800970843
+          github-token: ${{ github.token }}
+          path: candidate
+      - name: Validate a fresh runner and immutable inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
+          if ((Test-Path HKCU:\Software\WirelessBattery) -or (Test-Path "$env:LOCALAPPDATA\WirelessBattery") -or (Get-Process BatteryHub -ErrorAction SilentlyContinue)) { throw 'Existing profile' }
+          Invoke-WebRequest 'https://github.com/gdurchin/BatteryHub-GD/releases/download/v1.1.401/BatteryHub-Setup-1.1.401.exe' -OutFile baseline.exe
+          $pinned = @{
+            'baseline.exe' = 'b27ab903d52d403d9b5a41c7184be6620a7ff6d261720f33c0ec2e2a14a5f019'
+            'candidate/BatteryHub-Setup-1.1.501.exe' = 'DC83C8244A743DC111F8AA06E956842959739436E24249A65A54216477D09028'
+            'candidate/BatteryHub-1.1.501-portable.zip' = '8DEDC76D1E4A8D43E0513A028CC973FDE5C8C2BF6E0218C01CADFEFB245C89D0'
+          }
+          foreach ($entry in $pinned.GetEnumerator()) {
+            if ((Get-FileHash $entry.Key).Hash -ne $entry.Value) { throw 'Hash mismatch' }
+            Write-Host "Verified $($entry.Key) $($entry.Value)"
+          }
+          Expand-Archive candidate/BatteryHub-1.1.501-portable.zip portable
+      - name: Current-user install, upgrade, restart and rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true') { throw 'Hosted Windows only' }
+          $dir = Join-Path $env:RUNNER_TEMP 'GD501-Acceptance'
+          if (Test-Path $dir) { throw 'Existing installation' }
+          $exe = Join-Path $dir 'BatteryHub.exe'
+          $reg = 'HKCU:\Software\WirelessBattery'
+          $folder = Join-Path $env:LOCALAPPDATA WirelessBattery
+          $history = Join-Path $folder battery_history.tsv
+          $aliasList = [string[]]@('rapoo:4664','测试鼠标')
+          $pref = "rapoo:4664`tcolor=123456`twarn=20"
+          function Install-TestVersion($path,$version,$upgrade) {
+            $flags = @('/CURRENTUSER','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS','/TASKS=""',('/DIR="' + $dir + '"'),"/WBUPDATE=$upgrade")
+            $setup = Start-Process -FilePath (Resolve-Path $path).Path -ArgumentList $flags -WindowStyle Hidden -PassThru -Wait
+            if ($setup.ExitCode -ne 0) { throw "Installer exit $($setup.ExitCode)" }
+            if ((Get-Item $exe).VersionInfo.ProductVersion.Trim() -ne $version) { throw 'Installed version mismatch' }
+            Write-Host "PASS installed $version SHA256=$((Get-FileHash $exe).Hash)"
+          }
+          function Test-Sample {
+            $state = Get-ItemProperty -LiteralPath $reg
+            if (($state.DeviceAliases -join '|') -cne ($aliasList -join '|')) { throw 'Alias changed' }
+            if (($state.DevicePrefs -join '|') -cne $pref -or $state.PollIntervalSeconds -ne 30) { throw 'Preferences changed' }
+            if ((Get-FileHash $history).Hash -ne $expected) { throw 'History changed' }
+            Write-Host 'PASS history, alias, preferences and 30 second interval'
+          }
+          function Test-Startup {
+            $app = Start-Process -FilePath $exe -ArgumentList '--demo' -WindowStyle Hidden -PassThru
+            Start-Sleep -Seconds 6
+            if ($app.HasExited) { throw "Premature exit $($app.ExitCode)" }
+            $quit = Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru -Wait
+            if ($quit.ExitCode -ne 0 -or !$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Application shutdown failed' }
+            Write-Host 'PASS demo startup and normal quit'
+          }
+          Install-TestVersion baseline.exe 1.1.401 0
+          $oldHash = (Get-FileHash $exe).Hash
+          if ($oldHash -ne 'B9C46813BF18831394960335D467675D2516DB7263CB31CF194A9E343DC53DBD') { throw 'Unexpected old binary' }
+          if (!(Test-Path $reg)) { New-Item $reg | Out-Null }
+          New-ItemProperty $reg DeviceAliases -PropertyType MultiString -Value $aliasList | Out-Null
+          New-ItemProperty $reg DevicePrefs -PropertyType MultiString -Value ([string[]]@($pref)) | Out-Null
+          New-ItemProperty $reg PollIntervalSeconds -PropertyType DWord -Value 30 | Out-Null
+          [IO.Directory]::CreateDirectory($folder) | Out-Null
+          $t = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - 1800
+          $key = '0000007200000061000000700000006F0000006F0000003A00000034000000360000003600000034'
+          [IO.File]::WriteAllText($history,"$t`t$key`t84`t0`n$($t+900)`t$key`t83`t0`n")
+          $expected = (Get-FileHash $history).Hash
+          Test-Startup
+          Test-Sample
+          Install-TestVersion candidate/BatteryHub-Setup-1.1.501.exe 1.1.501 1
+          Test-Sample
+          foreach ($name in 'BatteryHub.exe','headsetcontrol.exe','LICENSE.txt','THIRD_PARTY_NOTICES.txt') {
+            if ((Get-FileHash "$dir\$name").Hash -ne (Get-FileHash "portable\$name").Hash) { throw "Portable mismatch $name" }
+            Write-Host "PASS identical $name"
+          }
+          Test-Startup
+          Test-Startup
+          Test-Sample
+          Install-TestVersion baseline.exe 1.1.401 0
+          if ((Get-FileHash $exe).Hash -ne $oldHash) { throw 'Rollback mismatch' }
+          Test-Startup
+          Test-Sample
+          Write-Host 'PASS 401 -> 501 -> 401'
