@@ -34,6 +34,31 @@ View Apply(Reading& reading, const DeviceStatus& s, std::uint64_t now, bool dim 
 
 int main() {
     {
+        Reading r;
+        DeviceStatus mouse;
+        mouse.kind = DeviceKind::Mouse;
+        mouse.key = L"rapoo:4664";
+        mouse.percent = 99;
+        mouse.charging = true;
+        assert(Apply(r, mouse, 1000).live);
+        for (unsigned misses : {1u, 2u, 21u}) {
+            MissDuringGrace(mouse, misses);
+            auto cached = Resolve(mouse, r, 1000 + 30000 * misses, 30000, true);
+            assert(cached.state == State::LastKnown && cached.reason == Reason::NoResponse);
+            assert(!cached.live && !cached.charging && !cached.full && !cached.asleep);
+            assert(cached.percent == 99 && cached.readingTick == 1000 && mouse.percent < 0);
+        }
+        mouse.outcome = BatteryOutcome::Unspecified;
+        mouse.percent = 100;
+        auto recovered = Apply(r, mouse, 700000);
+        assert(recovered.live && !recovered.charging && recovered.percent == 100);
+        mouse.key = L"rapoo:4614";
+        MissDuringGrace(mouse, 1);
+        assert(mouse.percent == 100 && !mouse.asleep);
+        MissDuringGrace(mouse, 2);
+        assert(mouse.percent < 0 && mouse.asleep);
+    }
+    {
         DeviceStatus pad;
         pad.vid = 0x2DC8;
         pad.pid = 0x201B;

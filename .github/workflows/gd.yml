@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 175f8a1454a281b2c67f9d175f7582988c5a7ef6
+          ref: 1c3baf0d8991d46a91c3ab54e6bc12833388b18a
           persist-credentials: false
       - run: python -X utf8 scripts/gd-check.py
       - run: python -X utf8 scripts/gd-flow-test.py
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 175f8a1454a281b2c67f9d175f7582988c5a7ef6
+          ref: 1c3baf0d8991d46a91c3ab54e6bc12833388b18a
           persist-credentials: false
       - run: python -X utf8 scripts/gd-check.py
       - run: python -X utf8 scripts/gd-flow-test.py

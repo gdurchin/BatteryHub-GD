@@ -2070,11 +2070,8 @@ void OnResults(DevicePollSnapshot& poll) {
             ++e.missStreak;
             if (missing == MissingAction::KeepBound) {
                 battery_state::MarkMissing(e.st, battery_state::MissingOutcome(e.reading, poll));
-            } else if (e.missStreak >= 2) {
-                // One missed answer is usually a receiver busy with input reports, not a sleeping device:
-                // keep the value solid and only dim it from the second missed poll on (PR #303).
-                e.st.percent = -1;
-                e.st.asleep = true;
+            } else {
+                battery_state::MissDuringGrace(e.st, e.missStreak);
             }
             ApplyEntry(e);
             ++it;

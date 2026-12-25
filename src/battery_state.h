@@ -263,6 +263,18 @@ inline void MarkMissing(DeviceStatus& s, BatteryOutcome reason) {
     s.millivolts = 0;
 }
 
+// A VT3S V2 status is valid only for the poll that received it. Retain the
+// previous Reading for display, never its charging flags or a live sample.
+inline void MissDuringGrace(DeviceStatus& s, unsigned misses) {
+    if (s.key == L"rapoo:4664") {
+        MarkMissing(s, BatteryOutcome::NoResponse);
+    } else if (misses >= 2) {
+        // Preserve the two-poll debounce for other passive receivers.
+        s.percent = -1;
+        s.asleep = true;
+    }
+}
+
 // Keep the large display number separate from the sample passed to estimators.
 inline DeviceStatus ForDashboard(const DeviceStatus& s, const View& view) {
     auto result = s;
