@@ -1,4 +1,4 @@
-name: GD 501 hosted Windows acceptance
+name: GD 501 installed profile and export verification
 on:
   push:
     branches: [ci/gd501]
@@ -33,7 +33,7 @@ jobs:
             Write-Host "Verified $($entry.Key) $($entry.Value)"
           }
           Expand-Archive candidate/BatteryHub-1.1.501-portable.zip portable
-      - name: Current-user install, upgrade, restart and rollback
+      - name: Installed application lifecycle, history recovery and JSON exports
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -61,12 +61,25 @@ jobs:
             Write-Host 'PASS history, alias, preferences and 30 second interval'
           }
           function Test-Startup {
-            $app = Start-Process -FilePath $exe -ArgumentList '--demo' -WindowStyle Hidden -PassThru
-            Start-Sleep -Seconds 6
+            $started = [DateTime]::UtcNow
+            $app = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru
+            $status = Join-Path $folder status.json
+            $fresh = $false
+            for ($i=0; $i -lt 60; $i++) {
+              Start-Sleep -Seconds 1
+              if ($app.HasExited) { break }
+              if ((Test-Path $status) -and (Get-Item $status).LastWriteTimeUtc -ge $started) {
+                $snapshot = Get-Content -Raw $status | ConvertFrom-Json
+                if ($snapshot.version -ne 1 -or $snapshot.source -ne 'snapshot' -or $snapshot.devices -isnot [array]) { throw 'Invalid status export' }
+                $fresh = $true
+                break
+              }
+            }
+            if (!$fresh) { throw 'Fresh status.json missing' }
             if ($app.HasExited) { throw "Premature exit $($app.ExitCode)" }
             $quit = Start-Process -FilePath $exe -ArgumentList '--quit' -WindowStyle Hidden -PassThru -Wait
             if ($quit.ExitCode -ne 0 -or !$app.WaitForExit(20000) -or $app.ExitCode -ne 0) { throw 'Application shutdown failed' }
-            Write-Host 'PASS demo startup and normal quit'
+            Write-Host 'PASS normal startup, fresh status.json and normal quit'
           }
           Install-TestVersion baseline.exe 1.1.401 0
           $oldHash = (Get-FileHash $exe).Hash
@@ -88,9 +101,17 @@ jobs:
             if ((Get-FileHash "$dir\$name").Hash -ne (Get-FileHash "portable\$name").Hash) { throw "Portable mismatch $name" }
             Write-Host "PASS identical $name"
           }
-          Test-Startup
+          [IO.File]::AppendAllText($history,"invalid row`nincomplete")
           Test-Startup
           Test-Sample
+          Write-Host 'PASS dropped invalid tail, retained exact valid history'
+          Test-Startup
+          Test-Sample
+          $export = Join-Path $env:RUNNER_TEMP 'export.json'
+          $cli = Start-Process -FilePath $exe -ArgumentList '--json' -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $export
+          $json = Get-Content -Raw $export | ConvertFrom-Json -NoEnumerate
+          if ($cli.ExitCode -ne 0 -or $json -isnot [array]) { throw 'CLI JSON failed' }
+          Write-Host 'PASS --json array'
           Install-TestVersion baseline.exe 1.1.401 0
           if ((Get-FileHash $exe).Hash -ne $oldHash) { throw 'Rollback mismatch' }
           Test-Startup
